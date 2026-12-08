@@ -228,6 +228,7 @@ pub fn build(b: *std.Build) !void {
     const freetype_option = b.option(bool, "freetype", "Freetype (or stb_truetype if false) for font rendering (default is backend specific)");
     const tiny_file_dialogs_option = b.option(bool, "tiny-file-dialogs", "OS-native file dialogs (default is backend specific)");
     const stb_image_option = b.option(bool, "stb-image", "Build stb_image (default is backend specific, some include stb_image)");
+    const c_optimize_option = b.option(std.builtin.OptimizeMode, "c-optimize", "Optimize mode for bundled C sources like stb (default: optimize)");
     const tree_sitter_option = b.option(bool, "tree-sitter", "Build tree sitter (default is backend specific)");
 
     const wio_joystick = b.option(bool, "wio_joystick", "Enable joystick for wio dependency");
@@ -321,6 +322,7 @@ pub fn build(b: *std.Build) !void {
         .tiny_file_dialogs = tiny_file_dialogs_option,
         .linux_display_backend = linux_display_backend,
         .stb_image = stb_image_option,
+        .c_optimize = c_optimize_option,
         .tree_sitter = tree_sitter_option,
         .wio_joystick = wio_joystick,
         .wio_audio = wio_audio,
@@ -1199,6 +1201,7 @@ const DvuiModuleOptions = struct {
     freetype: ?bool,
     linux_display_backend: ?LinuxDisplayBackend = null,
     stb_image: ?bool,
+    c_optimize: ?std.builtin.OptimizeMode = null,
     tree_sitter: ?bool,
     wio_joystick: ?bool = null,
     wio_audio: ?bool = null,
@@ -1326,6 +1329,7 @@ pub fn addDvuiModule(
     const target = opts.target;
     const optimize = opts.optimize;
     const libc = opts.libc orelse @panic("libc was null");
+    const c_optimize = opts.c_optimize orelse optimize;
 
     const translate_c = b.dependency("translate_c", .{});
 
@@ -1355,11 +1359,19 @@ pub fn addDvuiModule(
             },
         },
     });
+    const c_mod = b.createModule(.{
+        .target = target,
+        .optimize = c_optimize,
+        .sanitize_c = dvui_mod.sanitize_c,
+        .link_libc = if (libc) true else null,
+    });
+    dvui_mod.linkLibrary(b.addLibrary(.{ .name = name ++ "_c", .linkage = .static, .root_module = c_mod }));
     if (opts.target.result.os.tag == .emscripten) {
         const emsdk = b.lazyDependency("emsdk", .{}) orelse return dvui_mod;
         const p = emsdk.path("upstream/emscripten/cache/sysroot/include");
         dvui_translate_c.addSystemIncludePath(p);
         dvui_mod.addSystemIncludePath(p);
+        c_mod.addSystemIncludePath(p);
     }
     dvui_mod.addOptions("build_options", opts.build_options);
     dvui_mod.addOptions("default_options", opts.makeDefaults());
@@ -1368,10 +1380,12 @@ pub fn addDvuiModule(
         if (opts.sdl3_system_include_path) |p| {
             dvui_translate_c.addSystemIncludePath(p);
             dvui_mod.addSystemIncludePath(p);
+            c_mod.addSystemIncludePath(p);
         }
         if (opts.sdl3_system_framework_path) |p| {
             dvui_translate_c.addSystemFrameworkPath(p);
             dvui_mod.addSystemFrameworkPath(p);
+            c_mod.addSystemFrameworkPath(p);
         }
     }
 
@@ -1455,7 +1469,7 @@ pub fn addDvuiModule(
 
     const stb_image = opts.stb_image orelse @panic("stb_image was null");
     if (stb_image) {
-        dvui_mod.addCSourceFiles(.{
+        c_mod.addCSourceFiles(.{
             .files = &.{
                 stb_source ++ "stb_image_impl.c",
                 stb_source ++ "stb_image_write_impl.c",
@@ -1473,7 +1487,7 @@ pub fn addDvuiModule(
         } else {
             const freetype_dep = b.lazyDependency("freetype", .{
                 .target = target,
-                .optimize = optimize,
+                .optimize = c_optimize,
             });
             if (freetype_dep) |fd| {
                 dvui_translate_c.addIncludePath(fd.path("include"));
@@ -1481,14 +1495,14 @@ pub fn addDvuiModule(
             }
         }
     } else {
-        dvui_mod.addCSourceFiles(.{ .files = &.{stb_source ++ "stb_truetype_impl.c"}, .flags = stb_flags });
+        c_mod.addCSourceFiles(.{ .files = &.{stb_source ++ "stb_truetype_impl.c"}, .flags = stb_flags });
     }
 
     const tfd = opts.tiny_file_dialogs orelse @panic("tiny_file_dialogs was null");
     if (tfd) {
         dvui_translate_c.addIncludePath(b.path("vendor/tfd"));
         dvui_translate_c.defineCMacro("DVUI_USE_TINYFILEDIALOGS", "1");
-        dvui_mod.addCSourceFiles(.{ .files = &.{"vendor/tfd/tinyfiledialogs.c"} });
+        c_mod.addCSourceFiles(.{ .files = &.{"vendor/tfd/tinyfiledialogs.c"} });
 
         if (target.result.os.tag == .windows) {
             // tinyfiledialogs needs this
@@ -1501,7 +1515,7 @@ pub fn addDvuiModule(
     if (tree_sitter) {
         const tree_sitter_dep = b.lazyDependency("tree_sitter", .{
             .target = target,
-            .optimize = optimize,
+            .optimize = c_optimize,
         });
         if (tree_sitter_dep) |tsd| {
             dvui_translate_c.defineCMacro("DVUI_USE_TREESITTER", "1");
@@ -1511,11 +1525,11 @@ pub fn addDvuiModule(
 
         const tree_sitter_json_dep = b.lazyDependency("tree_sitter_json", .{
             .target = target,
-            .optimize = optimize,
+            .optimize = c_optimize,
         });
         if (tree_sitter_json_dep) |tsc| {
-            dvui_mod.addIncludePath(tsc.path("src"));
-            dvui_mod.addCSourceFiles(.{
+            c_mod.addIncludePath(tsc.path("src"));
+            c_mod.addCSourceFiles(.{
                 .root = tsc.path(""),
                 .files = &.{"src/parser.c"},
                 .flags = &.{"-std=c11"},
@@ -1523,11 +1537,11 @@ pub fn addDvuiModule(
         }
         const tree_sitter_zig_dep = b.lazyDependency("tree_sitter_zig", .{
             .target = target,
-            .optimize = optimize,
+            .optimize = c_optimize,
         });
         if (tree_sitter_zig_dep) |tsc| {
-            dvui_mod.addIncludePath(tsc.path("src"));
-            dvui_mod.addCSourceFiles(.{
+            c_mod.addIncludePath(tsc.path("src"));
+            c_mod.addCSourceFiles(.{
                 .root = tsc.path(""),
                 .files = &.{"src/parser.c"},
                 .flags = &.{"-std=c11"},
