@@ -1364,6 +1364,7 @@ pub fn addDvuiModule(
         .optimize = c_optimize,
         .sanitize_c = dvui_mod.sanitize_c,
         .link_libc = if (libc) true else null,
+        .pic = if (target.result.abi.isAndroid()) true else null,
     });
     dvui_mod.linkLibrary(b.addLibrary(.{ .name = name ++ "_c", .linkage = .static, .root_module = c_mod }));
     if (opts.target.result.os.tag == .emscripten) {
