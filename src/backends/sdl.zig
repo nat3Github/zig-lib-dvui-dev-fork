@@ -2208,6 +2208,7 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                     dvui.AccessKit.c.accesskit_macos_queued_events_raise(evts);
                 }
             }
+            try win.addEventWindow(.{ .action = .focus_gained });
             return false;
         },
         if (sdl3) c.SDL_EVENT_WINDOW_FOCUS_LOST else Sdl2WinEvt(c.SDL_WINDOWEVENT_FOCUS_LOST) => {
@@ -2222,6 +2223,7 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                     dvui.AccessKit.c.accesskit_macos_queued_events_raise(evts);
                 }
             }
+            try win.addEventWindow(.{ .action = .focus_lost });
             return false;
         },
         if (sdl3) c.SDL_EVENT_WINDOW_SHOWN else Sdl2WinEvt(c.SDL_WINDOWEVENT_SHOWN) => {
