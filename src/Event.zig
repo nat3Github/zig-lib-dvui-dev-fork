@@ -159,6 +159,10 @@ pub const Window = struct {
         close,
         /// Mouse pointer left the window.
         leave,
+        /// OS window gained keyboard focus.
+        focus_gained,
+        /// OS window lost keyboard focus.
+        focus_lost,
     };
 
     action: Action,

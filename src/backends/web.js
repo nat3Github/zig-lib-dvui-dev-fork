@@ -150,6 +150,8 @@ const utf8encoder = new TextEncoder();
 export class Dvui {
     /** @type {WebGL2RenderingContext | WebGLRenderingContext} */
     gl;
+    gl_context_lost = false;
+
     /** @type {WebGLBuffer} */
     indexBuffer;
     /** @type {WebGLBuffer} */
@@ -175,7 +177,10 @@ export class Dvui {
     /** @returns {[WebGLTexture, number, number, number] | null} */
     textureEntry(id) {
         if (id === 0) return null;
-        return this.textures.get(id) ?? null;
+        const entry = this.textures.get(id) ?? null;
+        if (entry === null) return null;
+        if (!this.gl.isTexture(entry[0])) return null;
+        return entry;
     }
     using_fb = false;
     /** @type {WebGLFramebuffer | null} */
@@ -564,9 +569,7 @@ export class Dvui {
             wasm_textureUpdate: (id, pixels) => {
                 const entry = this.textureEntry(id);
                 if (entry === null) {
-                    console.warn(
-                        `wasm_textureUpdate: missing texture id ${id}`,
-                    );
+                    console.warn(`wasm_textureUpdate: missing texture id ${id}`);
                     return 0;
                 }
                 const [texture, width, height, interp] = entry;
@@ -589,9 +592,7 @@ export class Dvui {
             wasm_textureUpdateSubRect: (id, pixels, x, y, w, h) => {
                 const entry = this.textureEntry(id);
                 if (entry === null) {
-                    console.warn(
-                        `wasm_textureUpdateSubRect: missing texture id ${id}`,
-                    );
+                    console.warn(`wasm_textureUpdateSubRect: missing texture id ${id}`);
                     return 0;
                 }
                 const [texture, width, height, interp] = entry;
@@ -707,9 +708,7 @@ export class Dvui {
                 //console.log("textureRead " + textureId);
                 const entry = this.textureEntry(textureId);
                 if (entry === null) {
-                    console.warn(
-                        `wasm_textureRead: missing texture id ${textureId}`,
-                    );
+                    console.warn(`wasm_textureRead: missing texture id ${textureId}`);
                     return;
                 }
                 const texture = entry[0];
@@ -770,9 +769,7 @@ export class Dvui {
 
                     const rt = this.textureEntry(id);
                     if (rt === null) {
-                        console.warn(
-                            `wasm_renderTarget: missing texture id ${id}`,
-                        );
+                        console.warn(`wasm_renderTarget: missing texture id ${id}`);
                         this.using_fb = false;
                         this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
                         this.renderTargetSize = [
@@ -804,11 +801,15 @@ export class Dvui {
                 }
             },
             wasm_textureDestroy: (id) => {
-                //console.log("deleting texture " + id);
                 const entry = this.textureEntry(id);
                 if (entry === null) return;
                 this.textures.delete(id);
                 this.gl.deleteTexture(entry[0]);
+            },
+            wasm_textureLost: (id) => {
+                const entry = this.textureEntry(id);
+                if (entry === null) return 1;
+                return 0;
             },
             wasm_renderGeometry: (
                 textureId,
@@ -936,26 +937,23 @@ export class Dvui {
                     matrix,
                 );
 
+                var used_tex = false;
                 if (textureId != 0) {
                     const tex = this.textureEntry(textureId);
-                    if (tex !== null) {
+                    if (tex === null) {
+                        console.warn(`dvui: missing texture id ${textureId}`);
+                    } else {
+                        used_tex = true;
                         this.gl.activeTexture(this.gl.TEXTURE0);
                         this.gl.bindTexture(this.gl.TEXTURE_2D, tex[0]);
                         this.gl.uniform1i(
                             this.programInfo.uniformLocations.useTex,
                             1,
                         );
-                    } else {
-                        console.warn(
-                            `wasm_renderGeometry: missing texture id ${textureId}`,
-                        );
-                        this.gl.bindTexture(this.gl.TEXTURE_2D, null);
-                        this.gl.uniform1i(
-                            this.programInfo.uniformLocations.useTex,
-                            0,
-                        );
                     }
-                } else {
+                }
+
+                if (!used_tex) {
                     this.gl.bindTexture(this.gl.TEXTURE_2D, null);
                     this.gl.uniform1i(
                         this.programInfo.uniformLocations.useTex,
@@ -1252,6 +1250,8 @@ export class Dvui {
             return;
         }
 
+        this.gl_context_lost = false;
+
         if (!this.webgl2) {
             const ext = this.gl.getExtension("OES_element_index_uint");
             if (ext === null) {
@@ -1414,6 +1414,7 @@ export class Dvui {
         if (!this.stopped) {
             console.log("dvui.restart() called when not stopped");
         }
+
         this.stopped = false;
         this.requestRender();
     }
@@ -1422,6 +1423,11 @@ export class Dvui {
         if (this.stopped) return;
 
         this.renderRequested = false;
+
+        if (this.gl_context_lost) {
+            //console.log("gl context lost, restoring");
+            this.setCanvas(this.gl.canvas);
+        }
 
         // if the canvas changed size, adjust the backing buffer
         const w = this.gl.canvas.clientWidth;
@@ -1463,8 +1469,8 @@ export class Dvui {
         this.filesCacheModified = false;
 
         this.fetchCache.forEach((val, key) => {
-            //console.log("fetchCache " + key + " " + val[0]);
-            // val[0] < 0 means fetch is still in flight
+            //console.log("fetchCache " + key + " " + val[1]);
+            // val[1] < 0 means fetch is still in flight
             if (val[1] >= 0) {
                 if (val[0]) {
                     this.fetchCache.delete(key);
@@ -1830,24 +1836,33 @@ export class Dvui {
             this.requestRender();
         });
 
+        this.gl.canvas.addEventListener("webglcontextlost", (ev) => {
+            console.log("dvui webglcontextlost");
+            this.gl_context_lost = true;
+            ev.preventDefault();
+
+            // Here is test code to lose and restore a context:
+            //
+            // const canvas = document.querySelector('canvas');
+            // const gl = canvas.getContext('webgl2');
+            // const ext = gl.getExtension('WEBGL_lose_context');
+            // if (ext) {
+            //     ext.loseContext();
+            //
+            //     setTimeout(() => {
+            //         ext.restoreContext();
+            //     }, 1000);
+            // }
+        });
+
         document.addEventListener("visibilitychange", () => {
             if (document.hidden) {
-                console.log("visibilitychange hidden -> dvui.stop()");
+                //console.log("visibilitychange hidden -> dvui.stop()");
                 this.stop();
             } else {
-                console.log("visibilitychange !hidden -> dvui.restart()");
+                //console.log("visibilitychange !hidden -> dvui.restart()");
                 this.restart();
             }
-        });
-
-        window.addEventListener("pageshow", () => {
-            console.log("pageshow -> dvui.restart()");
-            this.restart();
-        });
-
-        window.addEventListener("pagehide", () => {
-            console.log("pagehide -> dvui.stop()");
-            this.stop();
         });
 
         // start the first update

@@ -156,7 +156,7 @@ pub fn layout() void {
             var shrink: bool = false;
             var background: bool = false;
             var border: bool = false;
-            var shrinkE: dvui.Options.Expand = .none;
+            var shrinkE: dvui.ImageInitOptions.Shrink = .none;
             var size: Size = .{ .w = 16, .h = 16 };
             var uv: Rect = .{ .w = 1, .h = 1 };
         };
@@ -190,8 +190,6 @@ pub fn layout() void {
 
             var o = dvui.box(@src(), .{}, opts);
             defer o.deinit();
-            const old_clip = dvui.clip(o.data().backgroundRectScale().r);
-            defer dvui.clipSet(old_clip);
 
             const options: Options = .{ .gravity_x = layout_gravity_x, .gravity_y = layout_gravity_y, .expand = layout_expand, .rotation = layout_rotation, .corners = layout_corners };
 
@@ -299,7 +297,7 @@ pub fn layout() void {
             defer vbox.deinit();
             dvui.label(@src(), "Shrink", .{}, .{});
             var group = dvui.radioGroup(@src(), .{}, .{ .label = .{ .label_widget = .prev } });
-            inline for (std.meta.tags(dvui.Options.Expand)) |opt| {
+            inline for (std.meta.tags(dvui.ImageInitOptions.Shrink)) |opt| {
                 if (dvui.radio(@src(), Static.shrinkE == opt, @tagName(opt), .{ .id_extra = @backingInt(opt) })) {
                     Static.shrinkE = opt;
                 }
